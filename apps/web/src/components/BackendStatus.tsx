@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { getBackendHealth } from "@/lib/api";
 
 type ConnectionStatus =
@@ -15,16 +15,18 @@ export default function BackendStatus() {
 
   const [service, setService] = useState("");
   const [error, setError] = useState("");
+  const [retryCount, setRetryCount] = useState(0);
 
-  const checkConnection = useCallback(
-    async (signal?: AbortSignal) => {
-      setStatus("checking");
-      setError("");
+  useEffect(() => {
+    const controller = new AbortController();
 
+    async function fetchHealth() {
       try {
-        const data = await getBackendHealth(signal);
+        const data = await getBackendHealth(
+          controller.signal
+        );
 
-        if (signal?.aborted) return;
+        if (controller.signal.aborted) return;
 
         if (data.status === "healthy") {
           setService(data.service);
@@ -33,7 +35,7 @@ export default function BackendStatus() {
           throw new Error("Backend is not healthy");
         }
       } catch (err) {
-        if (signal?.aborted) return;
+        if (controller.signal.aborted) return;
 
         setStatus("disconnected");
         setError(
@@ -42,17 +44,21 @@ export default function BackendStatus() {
             : "Unknown connection error"
         );
       }
-    },
-    []
-  );
+    }
 
-  useEffect(() => {
-    const controller = new AbortController();
+    void fetchHealth();
 
-    void checkConnection(controller.signal);
+    return () => {
+      controller.abort();
+    };
+  }, [retryCount]);
 
-    return () => controller.abort();
-  }, [checkConnection]);
+  function handleRetry() {
+    setStatus("checking");
+    setService("");
+    setError("");
+    setRetryCount((previous) => previous + 1);
+  }
 
   return (
     <div className="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
@@ -70,8 +76,8 @@ export default function BackendStatus() {
             status === "connected"
               ? "bg-emerald-500"
               : status === "checking"
-              ? "bg-amber-400"
-              : "bg-red-500"
+                ? "bg-amber-400"
+                : "bg-red-500"
           }`}
         />
 
@@ -79,8 +85,8 @@ export default function BackendStatus() {
           {status === "connected"
             ? "Connected to FastAPI"
             : status === "checking"
-            ? "Checking connection..."
-            : "Backend disconnected"}
+              ? "Checking connection..."
+              : "Backend disconnected"}
         </span>
       </div>
 
@@ -98,7 +104,7 @@ export default function BackendStatus() {
 
       <button
         type="button"
-        onClick={() => void checkConnection()}
+        onClick={handleRetry}
         disabled={status === "checking"}
         className="mt-5 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-stone-700 disabled:opacity-50"
       >
