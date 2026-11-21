@@ -1,0 +1,29 @@
+
+name: tailortex
+
+services:
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+
+    image: tailortex-api:local
+
+    ports:
+      - "127.0.0.1:8000:8000"
+
+    environment:
+      PYTHONUNBUFFERED: "1"
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+    restart: unless-stopped
