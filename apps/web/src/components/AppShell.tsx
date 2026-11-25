@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState, type ReactNode } from "react";
@@ -18,31 +17,28 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { usePathname } from "next/navigation";
 
 const navigation = [
   {
     label: "Dashboard",
     icon: LayoutDashboard,
     href: "/",
-    available: true,
   },
   {
     label: "My Resumes",
     icon: FileText,
     href: "/resumes",
-    available: false,
   },
   {
     label: "Tailoring Sessions",
     icon: Sparkles,
     href: "/sessions",
-    available: false,
   },
   {
     label: "Settings",
     icon: Settings,
     href: "/settings",
-    available: false,
   },
 ];
 
@@ -50,11 +46,15 @@ type AppShellProps = {
   children: ReactNode;
 };
 
-export default function AppShell({
-  children,
-}: AppShellProps) {
+export default function AppShell({ children }: AppShellProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const pathname = usePathname();
+
+  const currentPage =
+    navigation.find((item) => item.href === pathname)?.label ??
+    (pathname.startsWith("/tailor") ? "New Tailoring" : "Dashboard");
 
   return (
     <div className="min-h-screen bg-[#F7F6F2] text-[#262522]">
@@ -74,9 +74,7 @@ export default function AppShell({
           "border-r border-[#E5E2DB] bg-[#F0EEE8]",
           "transition-[width,transform] duration-200",
           "w-64",
-          mobileOpen
-            ? "translate-x-0"
-            : "-translate-x-full",
+          mobileOpen ? "translate-x-0" : "-translate-x-full",
           "md:translate-x-0",
           collapsed ? "md:w-20" : "md:w-64",
         ].join(" ")}
@@ -91,10 +89,7 @@ export default function AppShell({
               T
             </Link>
           ) : (
-            <Link
-              href="/"
-              className="tailortex-display text-2xl font-bold"
-            >
+            <Link href="/" className="tailortex-display text-2xl font-bold">
               TailorTeX
             </Link>
           )}
@@ -113,9 +108,7 @@ export default function AppShell({
             variant="ghost"
             size="icon"
             className="hidden md:inline-flex"
-            aria-label={
-              collapsed ? "Expand sidebar" : "Collapse sidebar"
-            }
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             aria-expanded={!collapsed}
             onClick={() => setCollapsed((value) => !value)}
           >
@@ -129,63 +122,37 @@ export default function AppShell({
 
         <Separator className="bg-[#E5E2DB]" />
 
-        <nav
-          aria-label="Main navigation"
-          className="flex-1 space-y-2 p-3"
-        >
+        <nav aria-label="Main navigation" className="flex-1 space-y-2 p-3">
           {navigation.map((item) => {
             const Icon = item.icon;
 
-            const content = (
-              <>
+            const active =
+              item.href === "/"
+                ? pathname === "/"
+                : pathname.startsWith(item.href);
+
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                title={item.label}
+                aria-current={active ? "page" : undefined}
+                onClick={() => setMobileOpen(false)}
+                className={[
+                  "flex h-11 items-center gap-3 rounded-lg px-3",
+                  "text-sm font-medium transition-colors",
+                  collapsed ? "md:justify-center" : "",
+                  active
+                    ? "bg-white text-[#262522] shadow-sm"
+                    : "text-[#77746E] hover:bg-white/70 hover:text-[#262522]",
+                ].join(" ")}
+              >
                 <Icon className="size-5 shrink-0" />
-                <span
-                  className={collapsed ? "md:hidden" : ""}
-                >
+
+                <span className={collapsed ? "md:hidden" : ""}>
                   {item.label}
                 </span>
-                {!item.available && (
-                  <span
-                    className={[
-                      "ml-auto text-[10px] uppercase tracking-wide",
-                      collapsed ? "md:hidden" : "",
-                    ].join(" ")}
-                  >
-                    Soon
-                  </span>
-                )}
-              </>
-            );
-
-            const classes = [
-              "flex h-11 items-center gap-3 rounded-lg px-3",
-              "text-sm font-medium transition-colors",
-              collapsed ? "md:justify-center" : "",
-              item.available
-                ? "bg-white text-[#262522] shadow-sm"
-                : "cursor-not-allowed text-[#77746E] opacity-70",
-            ].join(" ");
-
-            return item.available ? (
-              <Link
-                key={item.label}
-                href={item.href}
-                aria-current="page"
-                title={item.label}
-                onClick={() => setMobileOpen(false)}
-                className={classes}
-              >
-                {content}
               </Link>
-            ) : (
-              <div
-                key={item.label}
-                title={`${item.label} — coming soon`}
-                aria-disabled="true"
-                className={classes}
-              >
-                {content}
-              </div>
             );
           })}
         </nav>
@@ -203,12 +170,8 @@ export default function AppShell({
                 T
               </div>
               <div className={collapsed ? "md:hidden" : ""}>
-                <p className="text-sm font-semibold">
-                  Personal Workspace
-                </p>
-                <p className="text-xs text-[#77746E]">
-                  Development preview
-                </p>
+                <p className="text-sm font-semibold">Personal Workspace</p>
+                <p className="text-xs text-[#77746E]">Development preview</p>
               </div>
             </div>
           </div>
@@ -237,24 +200,19 @@ export default function AppShell({
               <p className="text-xs uppercase tracking-[0.18em] text-[#77746E]">
                 Workspace
               </p>
-              <p className="text-sm font-semibold">
-                Dashboard
-              </p>
+
+              <p className="text-sm font-semibold">{currentPage}</p>
             </div>
           </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-2 border-[#DAD6CE] bg-white"
-            disabled
-            title="Available in a later sprint"
+          <Link
+            href="/tailor/new"
+            onClick={() => setMobileOpen(false)}
+            className="inline-flex h-8 items-center justify-center gap-2 rounded-lg border border-[#DAD6CE] bg-white px-3 text-sm font-medium text-[#262522] transition-colors hover:bg-[#F0EEE8]"
           >
             <Plus className="size-4" />
-            <span className="hidden sm:inline">
-              New Tailoring
-            </span>
-          </Button>
+            <span>New Tailoring</span>
+          </Link>
         </header>
 
         <main
