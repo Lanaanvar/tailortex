@@ -36,6 +36,16 @@ try {
             throw "Next.js type generation failed."
         }
 
+
+        Write-Host "`n[4/6] Frontend component tests" -ForegroundColor Cyan
+
+        & npm.cmd run test
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Frontend component tests failed."
+        }
+
+
         Write-Host "`n[4/5] Frontend TypeScript" -ForegroundColor Cyan
 
         & npm.cmd exec -- tsc --noEmit
