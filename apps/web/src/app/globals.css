@@ -128,3 +128,25 @@
     @apply font-sans;
   }
 }
+
+
+/* TailorTeX editorial design tokens */
+
+:root {
+  --tailortex-canvas: #f7f6f2;
+  --tailortex-sidebar: #f0eee8;
+  --tailortex-surface: #ffffff;
+  --tailortex-ink: #262522;
+  --tailortex-muted: #77746e;
+  --tailortex-border: #e5e2db;
+}
+
+body {
+  background: var(--tailortex-canvas);
+  color: var(--tailortex-ink);
+}
+
+.tailortex-display {
+  font-family: Georgia, "Times New Roman", serif;
+  letter-spacing: -0.035em;
+}
