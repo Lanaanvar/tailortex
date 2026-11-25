@@ -44,6 +44,10 @@ jobs:
       - name: Run ESLint
         run: npm exec -- eslint .
 
+      -
+      - name: Generate Next.js types
+        run: npm exec -- next typegen
+
       - name: Check TypeScript
         run: npm exec -- tsc --noEmit
 

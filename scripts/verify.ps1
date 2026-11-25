@@ -27,11 +27,23 @@ try {
             throw "Frontend linting failed."
         }
 
-        Write-Host "`n[3/4] Frontend TypeScript" -ForegroundColor Cyan
+        
+        Write-Host "`n[3/4] Generate Next.js types" -ForegroundColor Cyan
+
+        & npm.cmd exec -- next typegen
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Next.js type generation failed."
+        }
+
+        Write-Host "`n[4/5] Frontend TypeScript" -ForegroundColor Cyan
+
         & npm.cmd exec -- tsc --noEmit
+
         if ($LASTEXITCODE -ne 0) {
             throw "TypeScript validation failed."
         }
+
 
         Write-Host "`n[4/4] Frontend production build" -ForegroundColor Cyan
         & npm.cmd run build
