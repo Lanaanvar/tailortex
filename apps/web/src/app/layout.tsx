@@ -1,8 +1,7 @@
-
 import type { Metadata } from "next";
 import { Geist } from "next/font/google";
 
-import AppShell from "@/components/AppShell";
+import AuthGate from "@/components/auth/AuthGate";
 import "./globals.css";
 
 const geist = Geist({
@@ -12,8 +11,7 @@ const geist = Geist({
 
 export const metadata: Metadata = {
   title: "TailorTeX | Resume Workspace",
-  description:
-    "An AI-powered LaTeX resume tailoring workspace.",
+  description: "An AI-powered LaTeX resume tailoring workspace.",
 };
 
 export default function RootLayout({
@@ -24,7 +22,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className={`${geist.className} antialiased`}>
-        <AppShell>{children}</AppShell>
+        <AuthGate>{children}</AuthGate>
       </body>
     </html>
   );
