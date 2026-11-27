@@ -1,8 +1,7 @@
-
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import ForeignKey, String, Text
+from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -19,84 +18,56 @@ def utc_now() -> datetime:
 class User(Base):
     __tablename__ = "users"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=new_id
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     google_subject: Mapped[str] = mapped_column(
         String(255), unique=True, nullable=False
     )
-    email: Mapped[str] = mapped_column(
-        String(320), nullable=False
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        default=utc_now
-    )
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now)
 
 
 class Resume(Base):
     __tablename__ = "resumes"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=new_id
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(
         ForeignKey("users.id"), nullable=False, index=True
     )
-    name: Mapped[str] = mapped_column(
-        String(255), nullable=False
-    )
-    source_format: Mapped[str] = mapped_column(
-        String(10), nullable=False
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        default=utc_now
-    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_format: Mapped[str] = mapped_column(String(10), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now)
 
 
 class ResumeVersion(Base):
     __tablename__ = "resume_versions"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=new_id
+    __table_args__ = (
+        UniqueConstraint(
+            "resume_id",
+            "version_number",
+            name="uq_resume_version_number",
+        ),
     )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     resume_id: Mapped[str] = mapped_column(
         ForeignKey("resumes.id"), nullable=False, index=True
     )
-    version_number: Mapped[int] = mapped_column(
-        nullable=False
-    )
-    storage_key: Mapped[str] = mapped_column(
-        String(1024), nullable=False
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        default=utc_now
-    )
+    version_number: Mapped[int] = mapped_column(nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(1024), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now)
 
 
 class TailoringSession(Base):
     __tablename__ = "tailoring_sessions"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=new_id
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(
         ForeignKey("users.id"), nullable=False, index=True
     )
-    resume_id: Mapped[str] = mapped_column(
-        ForeignKey("resumes.id"), nullable=False
-    )
-    job_title: Mapped[str] = mapped_column(
-        String(255), nullable=False
-    )
-    company: Mapped[str | None] = mapped_column(
-        String(255), nullable=True
-    )
-    job_description: Mapped[str] = mapped_column(
-        Text, nullable=False
-    )
-    status: Mapped[str] = mapped_column(
-        String(20), default="draft", nullable=False
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        default=utc_now
-    )
+    resume_id: Mapped[str] = mapped_column(ForeignKey("resumes.id"), nullable=False)
+    job_title: Mapped[str] = mapped_column(String(255), nullable=False)
+    company: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    job_description: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="draft", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now)
