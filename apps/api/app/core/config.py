@@ -12,6 +12,11 @@ class Settings(BaseSettings):
     google_client_id: str | None = None
     authorized_google_email: str | None = None
 
+
+    frontend_origin: str = "http://localhost:3000"
+    session_cookie_secure: bool = False
+
+
     model_config = SettingsConfigDict(
         env_file=API_ROOT / ".env",
         env_file_encoding="utf-8",
