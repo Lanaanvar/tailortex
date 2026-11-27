@@ -5,6 +5,7 @@ from app.models.entities import (
     Resume,
     ResumeVersion,
     TailoringSession,
+    AuthSession
 )
 
 __all__ = [
@@ -13,4 +14,5 @@ __all__ = [
     "Resume",
     "ResumeVersion",
     "TailoringSession",
+    "AuthSession"
 ]
