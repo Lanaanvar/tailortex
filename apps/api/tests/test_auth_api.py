@@ -58,6 +58,19 @@ def test_authentication_lifecycle(monkeypatch):
             response = client.get("/api/private/ping")
             assert response.status_code == 401
 
+
+            # Requests without a session must be rejected.
+            response = client.get("/api/private/ping")
+            assert response.status_code == 401
+
+            # A missing Origin must not authorize login.
+            response = client.post(
+                "/api/auth/google",
+                json={"credential": "test-token"},
+            )
+            assert response.status_code == 403
+
+
             # Reject untrusted origins
             response = client.post(
                 "/api/auth/google",
@@ -86,6 +99,19 @@ def test_authentication_lifecycle(monkeypatch):
 
             response = client.get("/api/private/ping")
             assert response.status_code == 200
+
+
+            # A cross-origin logout attempt must be rejected.
+            response = client.post(
+                "/api/auth/logout",
+                headers={"Origin": "https://untrusted.example"},
+            )
+            assert response.status_code == 403
+
+            # The legitimate session must remain valid.
+            response = client.get("/api/auth/me")
+            assert response.status_code == 200
+
 
             # Sign out and revoke the session
             response = client.post(
