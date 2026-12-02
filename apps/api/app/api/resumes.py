@@ -25,6 +25,10 @@ from app.services.upload_validation import (
     UploadValidationError,
     validate_resume_upload,
 )
+from datetime import datetime
+
+from pydantic import BaseModel
+from sqlalchemy import select
 
 import logging
 
@@ -37,6 +41,12 @@ router = APIRouter(
     prefix="/api/resumes",
     tags=["Resumes"],
 )
+class ResumeSummary(BaseModel):
+    id: str
+    name: str
+    source_format: str
+    created_at: datetime
+
 
 
 @router.post("", status_code=201)
@@ -144,3 +154,26 @@ async def create_resume(
         "source_format": resume.source_format,
         "version_number": 1,
     }
+
+
+@router.get("", response_model=list[ResumeSummary])
+def list_resumes(
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    records = db.scalars(
+        select(Resume)
+        .where(Resume.user_id == user.id)
+        .order_by(Resume.created_at.desc(), Resume.id.desc())
+    ).all()
+
+    return [
+        ResumeSummary(
+            id=resume.id,
+            name=resume.name,
+            source_format=resume.source_format,
+            created_at=resume.created_at,
+        )
+        for resume in records
+    ]
+

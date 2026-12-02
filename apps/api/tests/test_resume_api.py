@@ -220,3 +220,81 @@ def test_unauthenticated_upload_is_rejected(upload_client):
 
     assert response.status_code == 401
     mock_upload.assert_not_called()
+
+def test_resume_list_starts_empty(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    response = client.get("/api/resumes")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_uploaded_resume_appears_in_library(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "my_resume.tex",
+                b"\\documentclass{article}",
+                "application/x-tex",
+            )
+        },
+    )
+
+    assert upload.status_code == 201
+
+    response = client.get("/api/resumes")
+
+    assert response.status_code == 200
+
+    records = response.json()
+
+    assert len(records) == 1
+    assert records[0]["id"] == upload.json()["id"]
+    assert records[0]["name"] == "my_resume"
+    assert records[0]["source_format"] == "tex"
+
+    # Internal storage keys must not be exposed.
+    assert "storage_key" not in records[0]
+
+
+def test_resume_list_filters_other_users(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    with factory() as db:
+        another_user = User(
+            google_subject="another-google-user",
+            email="another@example.com",
+        )
+
+        db.add(another_user)
+        db.flush()
+
+        another_resume = Resume(
+            user_id=another_user.id,
+            name="private_resume",
+            source_format="tex",
+        )
+
+        db.add(another_resume)
+        db.commit()
+
+    response = client.get("/api/resumes")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+def test_unauthenticated_resume_list_is_rejected(
+    upload_client,
+):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    del app.dependency_overrides[current_user]
+
+    response = client.get("/api/resumes")
+
+    assert response.status_code == 401

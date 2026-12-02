@@ -1,0 +1,58 @@
+
+const API_URL =
+  process.env.NEXT_PUBLIC_API_BASE_URL ??
+  "http://localhost:8000";
+
+export type ResumeRecord = {
+  id: string;
+  name: string;
+  source_format: "tex" | "zip";
+  created_at: string;
+};
+
+export async function listResumes(): Promise<ResumeRecord[]> {
+  const response = await fetch(`${API_URL}/api/resumes`, {
+    credentials: "include",
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      response.status === 401
+        ? "Your session has expired. Please sign in again."
+        : "Unable to load your resume library."
+    );
+  }
+
+  return (await response.json()) as ResumeRecord[];
+}
+
+export async function uploadResume(
+  file: File
+): Promise<void> {
+  const data = new FormData();
+  data.append("file", file);
+
+  const response = await fetch(`${API_URL}/api/resumes`, {
+    method: "POST",
+    credentials: "include",
+    body: data,
+  });
+
+  if (!response.ok) {
+    let message = "Unable to upload your resume.";
+
+    try {
+      const result: { detail?: string } =
+        await response.json();
+
+      if (result.detail) {
+        message = result.detail;
+      }
+    } catch {
+      // Preserve the fallback error message.
+    }
+
+    throw new Error(message);
+  }
+}
