@@ -1,19 +1,12 @@
-
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FileArchive, FileText, Upload } from "lucide-react";
 
-import {
-  listResumes,
-  uploadResume,
-  type ResumeRecord,
-} from "@/lib/resume-api";
+import { listResumes, uploadResume, type ResumeRecord } from "@/lib/resume-api";
+
+import { Download } from "lucide-react";
+import { downloadResume } from "@/lib/resume-api";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -40,9 +33,7 @@ export default function ResumeLibrary() {
       .catch((err: unknown) => {
         if (active) {
           setError(
-            err instanceof Error
-              ? err.message
-              : "Unable to load resumes."
+            err instanceof Error ? err.message : "Unable to load resumes.",
           );
         }
       })
@@ -55,9 +46,7 @@ export default function ResumeLibrary() {
     };
   }, []);
 
-  async function handleUpload(
-    event: React.ChangeEvent<HTMLInputElement>
-  ) {
+  async function handleUpload(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
 
     if (!file) return;
@@ -86,14 +75,19 @@ export default function ResumeLibrary() {
       await refresh();
       setMessage("Resume uploaded successfully.");
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Upload failed."
-      );
+      setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setUploading(false);
       event.target.value = "";
+    }
+  }
+  async function handleDownload(resume: ResumeRecord) {
+    setError("");
+
+    try {
+      await downloadResume(resume);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Download failed.");
     }
   }
 
@@ -106,8 +100,8 @@ export default function ResumeLibrary() {
               Your resume library
             </h2>
             <p className="mt-2 text-sm text-stone-600">
-              Upload a LaTeX resume or an Overleaf ZIP project.
-              Your original file is preserved.
+              Upload a LaTeX resume or an Overleaf ZIP project. Your original
+              file is preserved.
             </p>
           </div>
 
@@ -160,9 +154,7 @@ export default function ResumeLibrary() {
         ) : resumes.length === 0 ? (
           <div className="rounded-xl border border-dashed border-stone-300 p-10 text-center">
             <FileText className="mx-auto size-8 text-stone-400" />
-            <p className="mt-3 font-medium">
-              No resumes uploaded yet
-            </p>
+            <p className="mt-3 font-medium">No resumes uploaded yet</p>
             <p className="mt-2 text-sm text-stone-500">
               Your uploaded resumes will appear here.
             </p>
@@ -174,6 +166,8 @@ export default function ResumeLibrary() {
                 key={resume.id}
                 className="flex items-center gap-4 rounded-xl border border-stone-200 bg-white p-4"
               >
+                
+
                 <div className="rounded-lg bg-stone-100 p-3">
                   {resume.source_format === "zip" ? (
                     <FileArchive className="size-5 text-stone-700" />
@@ -188,11 +182,19 @@ export default function ResumeLibrary() {
                   </h3>
                   <p className="mt-1 text-xs text-stone-500">
                     {resume.source_format.toUpperCase()} ·{" "}
-                    {new Date(
-                      resume.created_at
-                    ).toLocaleDateString()}
+                    {new Date(resume.created_at).toLocaleDateString()}
                   </p>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleDownload(resume)}
+                  aria-label={`Download ${resume.name}`}
+                  className="ml-auto inline-flex items-center gap-2 rounded-lg border border-stone-200 px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  <Download className="size-4" />
+                  Download
+                </button>
               </article>
             ))}
           </div>

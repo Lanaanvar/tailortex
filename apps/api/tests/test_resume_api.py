@@ -1,4 +1,3 @@
-
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -15,7 +14,7 @@ from app.core.database import get_db
 from app.main import app
 from app.models import Base
 from app.models.entities import Resume, ResumeVersion, User
-
+from io import BytesIO
 
 ORIGIN = {"Origin": "http://localhost:3000"}
 
@@ -110,9 +109,7 @@ def test_valid_tex_upload(upload_client):
         assert stored_version is not None
         assert stored_version.resume_id == stored_resume.id
         assert stored_version.version_number == 1
-        assert stored_version.storage_key.startswith(
-            f"users/{stored_resume.user_id}/"
-        )
+        assert stored_version.storage_key.startswith(f"users/{stored_resume.user_id}/")
 
 
 def test_invalid_file_is_rejected(upload_client):
@@ -165,10 +162,7 @@ def test_database_failure_cleans_up_r2(
     original_commit = Session.commit
 
     def failing_commit(self):
-        if any(
-            isinstance(item, Resume)
-            for item in self.new
-        ):
+        if any(isinstance(item, Resume) for item in self.new):
             raise RuntimeError("Simulated database failure")
 
         return original_commit(self)
@@ -220,6 +214,7 @@ def test_unauthenticated_upload_is_rejected(upload_client):
 
     assert response.status_code == 401
     mock_upload.assert_not_called()
+
 
 def test_resume_list_starts_empty(upload_client):
     client, factory, mock_r2, mock_upload = upload_client
@@ -288,6 +283,7 @@ def test_resume_list_filters_other_users(upload_client):
     assert response.status_code == 200
     assert response.json() == []
 
+
 def test_unauthenticated_resume_list_is_rejected(
     upload_client,
 ):
@@ -298,3 +294,76 @@ def test_unauthenticated_resume_list_is_rejected(
     response = client.get("/api/resumes")
 
     assert response.status_code == 401
+
+
+def test_download_original_resume(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    original = b"\\documentclass{article}\nHello TailorTeX"
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "resume.tex",
+                original,
+                "application/x-tex",
+            )
+        },
+    )
+
+    assert upload.status_code == 201
+
+    resume_id = upload.json()["id"]
+
+    mock_r2.get_object.return_value = {
+        "Body": BytesIO(original),
+    }
+
+    response = client.get(f"/api/resumes/{resume_id}/download")
+
+    assert response.status_code == 200
+    assert response.content == original
+    assert "attachment" in response.headers["content-disposition"]
+
+    mock_r2.get_object.assert_called_once()
+
+
+def test_download_unknown_resume_returns_404(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    response = client.get("/api/resumes/nonexistent-resume/download")
+
+    assert response.status_code == 404
+    mock_r2.get_object.assert_not_called()
+
+
+def test_cannot_download_another_users_resume(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    with factory() as db:
+        another_user = User(
+            google_subject="different-download-user",
+            email="different@example.com",
+        )
+
+        db.add(another_user)
+        db.flush()
+
+        another_resume = Resume(
+            user_id=another_user.id,
+            name="private_resume",
+            source_format="tex",
+        )
+
+        db.add(another_resume)
+        db.flush()
+
+        private_resume_id = another_resume.id
+        db.commit()
+
+    response = client.get(f"/api/resumes/{private_resume_id}/download")
+
+    assert response.status_code == 404
+    mock_r2.get_object.assert_not_called()

@@ -56,3 +56,36 @@ export async function uploadResume(
     throw new Error(message);
   }
 }
+export async function downloadResume(
+  resume: ResumeRecord
+): Promise<void> {
+  const response = await fetch(
+    `${API_URL}/api/resumes/${encodeURIComponent(resume.id)}/download`,
+    {
+      credentials: "include",
+      cache: "no-store",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error("Unable to download this resume.");
+  }
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+
+  // The server returns a generated safe filename.
+  link.href = url;
+  link.download =
+    `resume-${resume.id}.${resume.source_format}`;
+
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
+}
+
