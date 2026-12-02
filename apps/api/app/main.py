@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi import Depends
 from app.api.auth import CurrentUser, router as auth_router
 from fastapi.middleware.cors import CORSMiddleware
+from app.api.resumes import router as resumes_router
 
 app = FastAPI(
     title="TailorTeX API",
@@ -10,6 +11,7 @@ app = FastAPI(
 )
 
 app.include_router(auth_router)
+app.include_router(resumes_router)
 
 # Local development only.
 # Production CORS origins configured separately.

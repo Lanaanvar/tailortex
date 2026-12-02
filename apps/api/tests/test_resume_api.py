@@ -1,0 +1,222 @@
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.api import resumes
+from app.api.auth import current_user
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.main import app
+from app.models import Base
+from app.models.entities import Resume, ResumeVersion, User
+
+
+ORIGIN = {"Origin": "http://localhost:3000"}
+
+
+@pytest.fixture
+def upload_client(monkeypatch):
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    Base.metadata.create_all(engine)
+
+    factory = sessionmaker(
+        bind=engine,
+        expire_on_commit=False,
+    )
+
+    with factory() as db:
+        user = User(
+            google_subject="upload-test-user",
+            email="owner@example.com",
+        )
+        db.add(user)
+        db.commit()
+
+    def override_db():
+        with factory() as db:
+            yield db
+
+    settings = SimpleNamespace(
+        frontend_origin="http://localhost:3000",
+        r2_bucket_name="test-bucket",
+    )
+
+    mock_r2 = Mock()
+    mock_upload = Mock()
+
+    monkeypatch.setattr(
+        resumes,
+        "create_r2_client",
+        lambda settings: mock_r2,
+    )
+    monkeypatch.setattr(
+        resumes,
+        "upload_bytes",
+        mock_upload,
+    )
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[current_user] = lambda: user
+
+    try:
+        with TestClient(app) as client:
+            yield client, factory, mock_r2, mock_upload
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_valid_tex_upload(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    response = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "master_resume.tex",
+                b"\\documentclass{article}",
+                "application/x-tex",
+            )
+        },
+    )
+
+    assert response.status_code == 201, response.text
+
+    body = response.json()
+    assert body["name"] == "master_resume"
+    assert body["source_format"] == "tex"
+    assert body["version_number"] == 1
+
+    mock_upload.assert_called_once()
+
+    with factory() as db:
+        stored_resume = db.scalar(select(Resume))
+        stored_version = db.scalar(select(ResumeVersion))
+
+        assert stored_resume is not None
+        assert stored_version is not None
+        assert stored_version.resume_id == stored_resume.id
+        assert stored_version.version_number == 1
+        assert stored_version.storage_key.startswith(
+            f"users/{stored_resume.user_id}/"
+        )
+
+
+def test_invalid_file_is_rejected(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    response = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "malware.exe",
+                b"invalid content",
+                "application/octet-stream",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    mock_upload.assert_not_called()
+
+    with factory() as db:
+        assert db.scalar(select(Resume)) is None
+
+
+def test_untrusted_origin_is_rejected(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    response = client.post(
+        "/api/resumes",
+        headers={"Origin": "https://untrusted.example"},
+        files={
+            "file": (
+                "resume.tex",
+                b"\\documentclass{article}",
+                "application/x-tex",
+            )
+        },
+    )
+
+    assert response.status_code == 403
+    mock_upload.assert_not_called()
+
+
+def test_database_failure_cleans_up_r2(
+    upload_client,
+    monkeypatch,
+):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    original_commit = Session.commit
+
+    def failing_commit(self):
+        if any(
+            isinstance(item, Resume)
+            for item in self.new
+        ):
+            raise RuntimeError("Simulated database failure")
+
+        return original_commit(self)
+
+    monkeypatch.setattr(
+        Session,
+        "commit",
+        failing_commit,
+    )
+
+    response = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "resume.tex",
+                b"\\documentclass{article}",
+                "application/x-tex",
+            )
+        },
+    )
+
+    assert response.status_code == 500
+    mock_upload.assert_called_once()
+    mock_r2.delete_object.assert_called_once()
+
+    with factory() as db:
+        assert db.scalar(select(Resume)) is None
+
+
+def test_unauthenticated_upload_is_rejected(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    # Remove the authentication override so FastAPI
+    # performs real session validation.
+    del app.dependency_overrides[current_user]
+
+    response = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "resume.tex",
+                b"\\documentclass{article}",
+                "application/x-tex",
+            )
+        },
+    )
+
+    assert response.status_code == 401
+    mock_upload.assert_not_called()
