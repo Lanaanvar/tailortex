@@ -520,3 +520,43 @@ def test_cannot_delete_another_users_resume(upload_client):
 
     assert response.status_code == 404
     mock_r2.delete_object.assert_not_called()
+
+
+def test_r2_upload_failure_does_not_save_metadata(
+    upload_client,
+):
+    from botocore.exceptions import ClientError
+
+    client, factory, mock_r2, mock_upload = upload_client
+
+    mock_upload.side_effect = ClientError(
+        {
+            "Error": {
+                "Code": "ServiceUnavailable",
+                "Message": "Simulated R2 outage",
+            }
+        },
+        "PutObject",
+    )
+
+    response = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "resume.tex",
+                b"\\documentclass{article}",
+                "application/x-tex",
+            )
+        },
+    )
+
+    assert response.status_code == 503
+
+    # The client must not receive internal storage details.
+    assert "Simulated R2 outage" not in response.text
+
+    # No database record should exist after the failure.
+    with factory() as db:
+        assert db.scalar(select(Resume)) is None
+        assert db.scalar(select(ResumeVersion)) is None
