@@ -367,3 +367,156 @@ def test_cannot_download_another_users_resume(upload_client):
 
     assert response.status_code == 404
     mock_r2.get_object.assert_not_called()
+
+
+def test_delete_resume_removes_storage_and_metadata(
+    upload_client,
+):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "delete_me.tex",
+                b"\\documentclass{article}",
+                "application/x-tex",
+            )
+        },
+    )
+
+    assert upload.status_code == 201
+    resume_id = upload.json()["id"]
+
+    response = client.delete(
+        f"/api/resumes/{resume_id}",
+        headers=ORIGIN,
+    )
+
+    assert response.status_code == 204
+    mock_r2.delete_object.assert_called_once()
+
+    with factory() as db:
+        assert db.get(Resume, resume_id) is None
+        assert db.scalar(select(ResumeVersion)) is None
+
+
+def test_delete_resume_requires_trusted_origin(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "resume.tex",
+                b"\\documentclass{article}",
+                "application/x-tex",
+            )
+        },
+    )
+
+    resume_id = upload.json()["id"]
+
+    response = client.delete(
+        f"/api/resumes/{resume_id}",
+        headers={"Origin": "https://untrusted.example"},
+    )
+
+    assert response.status_code == 403
+    mock_r2.delete_object.assert_not_called()
+
+    with factory() as db:
+        assert db.get(Resume, resume_id) is not None
+
+
+def test_delete_failure_preserves_metadata_for_retry(
+    upload_client,
+):
+    from botocore.exceptions import ClientError
+
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "retry.tex",
+                b"\\documentclass{article}",
+                "application/x-tex",
+            )
+        },
+    )
+
+    resume_id = upload.json()["id"]
+
+    mock_r2.delete_object.side_effect = ClientError(
+        {
+            "Error": {
+                "Code": "ServiceUnavailable",
+                "Message": "Simulated R2 failure",
+            }
+        },
+        "DeleteObject",
+    )
+
+    response = client.delete(
+        f"/api/resumes/{resume_id}",
+        headers=ORIGIN,
+    )
+
+    assert response.status_code == 503
+
+    with factory() as db:
+        resume = db.get(Resume, resume_id)
+        assert resume is not None
+        assert resume.deletion_pending is True
+        assert db.scalar(select(ResumeVersion)) is not None
+
+    # Make R2 available again and retry.
+    mock_r2.delete_object.side_effect = None
+
+    retry = client.delete(
+        f"/api/resumes/{resume_id}",
+        headers=ORIGIN,
+    )
+
+    assert retry.status_code == 204
+
+    with factory() as db:
+        assert db.get(Resume, resume_id) is None
+
+
+def test_cannot_delete_another_users_resume(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    with factory() as db:
+        other_user = User(
+            google_subject="other-delete-user",
+            email="other@example.com",
+        )
+
+        db.add(other_user)
+        db.flush()
+
+        private_resume = Resume(
+            user_id=other_user.id,
+            name="other_resume",
+            source_format="tex",
+        )
+
+        db.add(private_resume)
+        db.flush()
+
+        private_id = private_resume.id
+        db.commit()
+
+    response = client.delete(
+        f"/api/resumes/{private_id}",
+        headers=ORIGIN,
+    )
+
+    assert response.status_code == 404
+    mock_r2.delete_object.assert_not_called()

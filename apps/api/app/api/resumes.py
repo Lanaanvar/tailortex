@@ -1,4 +1,3 @@
-
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,7 +9,8 @@ from fastapi import (
     UploadFile,
 )
 from sqlalchemy.orm import Session
-
+from sqlalchemy.exc import SQLAlchemyError
+from app.models.entities import TailoringSession
 from app.api.auth import CurrentUser, trusted_origin
 from app.core.config import get_settings
 from app.core.database import get_db
@@ -43,11 +43,14 @@ router = APIRouter(
     prefix="/api/resumes",
     tags=["Resumes"],
 )
+
+
 class ResumeSummary(BaseModel):
     id: str
     name: str
     source_format: str
     created_at: datetime
+    deletion_pending: bool
 
 
 
@@ -102,7 +105,6 @@ async def create_resume(
         storage_key=key,
     )
 
-    
     try:
         client = create_r2_client(settings)
     except Exception:
@@ -142,9 +144,7 @@ async def create_resume(
                 Key=key,
             )
         except Exception:
-            logger.exception(
-                "Orphaned R2 object cleanup failed"
-            )
+            logger.exception("Orphaned R2 object cleanup failed")
 
         raise HTTPException(
             status_code=500,
@@ -175,9 +175,13 @@ def list_resumes(
             name=resume.name,
             source_format=resume.source_format,
             created_at=resume.created_at,
+            deletion_pending=resume.deletion_pending,
+
         )
         for resume in records
     ]
+
+
 @router.get("/{resume_id}/download")
 def download_resume(
     resume_id: str,
@@ -197,6 +201,12 @@ def download_resume(
         raise HTTPException(
             status_code=404,
             detail="Resume not found.",
+        )
+        
+    if resume.deletion_pending:
+        raise HTTPException(
+            status_code=409,
+            detail="This resume is pending deletion.",
         )
 
     # Retrieve the latest saved version.
@@ -262,12 +272,113 @@ def download_resume(
         content=content,
         media_type="application/octet-stream",
         headers={
-            "Content-Disposition": (
-                f'attachment; filename="{filename}"'
-            ),
+            "Content-Disposition": (f'attachment; filename="{filename}"'),
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         },
     )
 
 
+@router.delete("/{resume_id}", status_code=204)
+def delete_resume(
+    resume_id: str,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+    settings=Depends(get_settings),
+    _: None = Depends(trusted_origin),
+):
+    # Restrict all operations to the authenticated owner.
+    resume = db.scalar(
+        select(Resume).where(
+            Resume.id == resume_id,
+            Resume.user_id == user.id,
+        )
+    )
+
+    if resume is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Resume not found.",
+        )
+
+    # Existing tailoring sessions may reference this resume.
+    # Until session deletion is implemented, refuse deletion
+    # rather than violating a database foreign key.
+    related_session = db.scalar(
+        select(TailoringSession.id)
+        .where(TailoringSession.resume_id == resume.id)
+        .limit(1)
+    )
+
+    if related_session is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This resume is linked to a tailoring session "
+                "and cannot be deleted yet."
+            ),
+        )
+
+    versions = db.scalars(
+        select(ResumeVersion)
+        .where(ResumeVersion.resume_id == resume.id)
+        .order_by(ResumeVersion.version_number)
+    ).all()
+
+    # Persist deletion intent before removing cloud objects.
+    if not resume.deletion_pending:
+        try:
+            resume.deletion_pending = True
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            logger.exception("Could not mark resume deletion pending")
+            raise HTTPException(
+                status_code=500,
+                detail="Unable to begin resume deletion.",
+            )
+
+    try:
+        client = create_r2_client(settings)
+
+        for version in versions:
+            client.delete_object(
+                Bucket=settings.r2_bucket_name,
+                Key=version.storage_key,
+            )
+
+    except Exception:
+        logger.exception(
+            "R2 deletion failed for resume %s",
+            resume_id,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail=("Storage deletion failed. " "The operation can be retried."),
+        )
+
+    # Remove database metadata only after R2 cleanup.
+
+    try:
+        # Delete child records first.
+        for version in versions:
+            db.delete(version)
+
+        # Execute version deletions before deleting the parent.
+        db.flush()
+
+        # Now the resume is no longer referenced by its versions.
+        db.delete(resume)
+        db.commit()
+
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Resume database cleanup failed")
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Storage cleanup completed, but database "
+                "cleanup failed. Retry deletion."
+            ),
+        )

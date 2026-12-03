@@ -1,13 +1,11 @@
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL ??
-  "http://localhost:8000";
+const API_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export type ResumeRecord = {
   id: string;
   name: string;
   source_format: "tex" | "zip";
   created_at: string;
+  deletion_pending: boolean;
 };
 
 export async function listResumes(): Promise<ResumeRecord[]> {
@@ -20,16 +18,14 @@ export async function listResumes(): Promise<ResumeRecord[]> {
     throw new Error(
       response.status === 401
         ? "Your session has expired. Please sign in again."
-        : "Unable to load your resume library."
+        : "Unable to load your resume library.",
     );
   }
 
   return (await response.json()) as ResumeRecord[];
 }
 
-export async function uploadResume(
-  file: File
-): Promise<void> {
+export async function uploadResume(file: File): Promise<void> {
   const data = new FormData();
   data.append("file", file);
 
@@ -43,8 +39,7 @@ export async function uploadResume(
     let message = "Unable to upload your resume.";
 
     try {
-      const result: { detail?: string } =
-        await response.json();
+      const result: { detail?: string } = await response.json();
 
       if (result.detail) {
         message = result.detail;
@@ -56,15 +51,13 @@ export async function uploadResume(
     throw new Error(message);
   }
 }
-export async function downloadResume(
-  resume: ResumeRecord
-): Promise<void> {
+export async function downloadResume(resume: ResumeRecord): Promise<void> {
   const response = await fetch(
     `${API_URL}/api/resumes/${encodeURIComponent(resume.id)}/download`,
     {
       credentials: "include",
       cache: "no-store",
-    }
+    },
   );
 
   if (!response.ok) {
@@ -77,8 +70,7 @@ export async function downloadResume(
 
   // The server returns a generated safe filename.
   link.href = url;
-  link.download =
-    `resume-${resume.id}.${resume.source_format}`;
+  link.download = `resume-${resume.id}.${resume.source_format}`;
 
   document.body.appendChild(link);
   link.click();
@@ -88,4 +80,29 @@ export async function downloadResume(
     URL.revokeObjectURL(url);
   }, 1000);
 }
+export async function deleteResume(resumeId: string): Promise<void> {
+  const response = await fetch(
+    `${API_URL}/api/resumes/${encodeURIComponent(resumeId)}`,
+    {
+      method: "DELETE",
+      credentials: "include",
+      cache: "no-store",
+    },
+  );
 
+  if (!response.ok) {
+    let message = "Unable to delete this resume.";
+
+    try {
+      const result: { detail?: string } = await response.json();
+
+      if (result.detail) {
+        message = result.detail;
+      }
+    } catch {
+      // Keep the fallback message.
+    }
+
+    throw new Error(message);
+  }
+}

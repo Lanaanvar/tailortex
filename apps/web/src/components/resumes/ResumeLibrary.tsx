@@ -7,6 +7,8 @@ import { listResumes, uploadResume, type ResumeRecord } from "@/lib/resume-api";
 
 import { Download } from "lucide-react";
 import { downloadResume } from "@/lib/resume-api";
+import { Trash2 } from "lucide-react";
+import { deleteResume } from "@/lib/resume-api";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -22,6 +24,8 @@ export default function ResumeLibrary() {
     const records = await listResumes();
     setResumes(records);
   }, []);
+
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -88,6 +92,34 @@ export default function ResumeLibrary() {
       await downloadResume(resume);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Download failed.");
+    }
+  }
+  async function handleDelete(resume: ResumeRecord) {
+    const confirmed = window.confirm(
+      `Permanently delete "${resume.name}" and all its stored versions?`,
+    );
+
+    if (!confirmed) return;
+
+    setDeletingId(resume.id);
+    setError("");
+    setMessage("");
+
+    try {
+      await deleteResume(resume.id);
+      await refresh();
+      setMessage("Resume deleted successfully.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Deletion failed.");
+
+      // Reload to reflect any pending-deletion state.
+      try {
+        await refresh();
+      } catch {
+        // Preserve the deletion error.
+      }
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -166,8 +198,6 @@ export default function ResumeLibrary() {
                 key={resume.id}
                 className="flex items-center gap-4 rounded-xl border border-stone-200 bg-white p-4"
               >
-                
-
                 <div className="rounded-lg bg-stone-100 p-3">
                   {resume.source_format === "zip" ? (
                     <FileArchive className="size-5 text-stone-700" />
@@ -176,24 +206,49 @@ export default function ResumeLibrary() {
                   )}
                 </div>
 
+                
                 <div className="min-w-0">
                   <h3 className="truncate font-medium text-stone-900">
                     {resume.name}
                   </h3>
+
                   <p className="mt-1 text-xs text-stone-500">
                     {resume.source_format.toUpperCase()} ·{" "}
                     {new Date(resume.created_at).toLocaleDateString()}
                   </p>
+
+                  {resume.deletion_pending && (
+                    <p className="mt-1 text-xs text-amber-700">
+                      Deletion pending — retry to finish cleanup.
+                    </p>
+                  )}
                 </div>
+
 
                 <button
                   type="button"
                   onClick={() => void handleDownload(resume)}
                   aria-label={`Download ${resume.name}`}
+                  disabled={resume.deletion_pending}
                   className="ml-auto inline-flex items-center gap-2 rounded-lg border border-stone-200 px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
                 >
                   <Download className="size-4" />
                   Download
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleDelete(resume)}
+                  disabled={deletingId === resume.id}
+                  aria-label={`Delete ${resume.name}`}
+                  className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                >
+                  <Trash2 className="size-4" />
+                  {deletingId === resume.id
+                    ? "Deleting..."
+                    : resume.deletion_pending
+                      ? "Retry deletion"
+                      : "Delete"}
                 </button>
               </article>
             ))}
