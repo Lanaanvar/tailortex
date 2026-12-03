@@ -3,6 +3,7 @@ from fastapi import Depends
 from app.api.auth import CurrentUser, router as auth_router
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.resumes import router as resumes_router
+from app.middleware.upload_limit import UploadSizeLimitMiddleware
 
 app = FastAPI(
     title="TailorTeX API",
@@ -10,6 +11,7 @@ app = FastAPI(
     version="0.1.0",
 )
 
+app.add_middleware(UploadSizeLimitMiddleware)
 app.include_router(auth_router)
 app.include_router(resumes_router)
 
