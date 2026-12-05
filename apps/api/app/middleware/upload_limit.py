@@ -22,13 +22,32 @@ class UploadSizeLimitMiddleware:
         receive: Receive,
         send: Send,
     ):
-        if (
-            scope["type"] != "http"
-            or scope["method"] != "POST"
-            or scope["path"] != "/api/resumes"
-        ):
+        
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+
+        path = scope["path"]
+        method = scope["method"]
+
+        protected = (
+            (method == "POST" and path == "/api/resumes")
+            or (
+                method == "PUT"
+                and path.startswith("/api/resumes/")
+                and path.endswith("/draft")
+            )
+            or (
+                method == "POST"
+                and path.startswith("/api/resumes/")
+                and path.endswith("/versions")
+            )
+        )
+
+        if not protected:
+            await self.app(scope, receive, send)
+            return
+
 
         async def reject():
             response = JSONResponse(

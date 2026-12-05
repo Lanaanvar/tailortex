@@ -1,7 +1,7 @@
 from datetime import datetime, timezone, timedelta
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, Boolean
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, Boolean, Integer
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -42,6 +42,18 @@ class Resume(Base):
         default=False,
         server_default="false",
     )
+    draft_storage_key: Mapped[str | None] = mapped_column(
+        String(1024), nullable=True
+    )
+
+    draft_revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+
+    draft_base_version: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+
 
 
 

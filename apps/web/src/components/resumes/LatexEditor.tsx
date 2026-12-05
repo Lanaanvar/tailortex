@@ -7,6 +7,12 @@ import VersionHistory from "./VersionHistory";
 
 import { loadResumeSource, saveResumeSource } from "@/lib/resume-api";
 
+import {
+  loadResumeDraft,
+  saveResumeDraft,
+  discardResumeDraft,
+} from "@/lib/resume-api";
+
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), {
   ssr: false,
   loading: () => <p>Loading editor...</p>,
@@ -24,28 +30,71 @@ export default function LatexEditor({ resumeId }: { resumeId: string }) {
   const editorRef = useRef<HTMLDivElement>(null);
 
   const dirty = content !== savedContent;
+  const [draftStatus, setDraftStatus] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
+
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftConflict, setDraftConflict] = useState(false);
+
+  const draftRevision = useRef(0);
+  const lastDraftContent = useRef("");
+  const currentContent = useRef("");
+  const autosaveRunning = useRef(false);
+  const autosaveBlocked = useRef(false);
+  const draftBaseVersion = useRef(1);
 
   useEffect(() => {
     let active = true;
 
-    loadResumeSource(resumeId)
-      .then((source) => {
+    async function initialize() {
+      try {
+        const source = await loadResumeSource(resumeId);
+        const draft = await loadResumeDraft(resumeId);
+
         if (!active) return;
+
+        const canRecover =
+          draft.content !== null &&
+          draft.base_version === source.version_number;
+
+        draftRevision.current = draft.revision;
+        draftBaseVersion.current = source.version_number;
+
         setName(source.name);
-        setContent(source.content);
-        setSavedContent(source.content);
         setVersion(source.version_number);
-      })
-      .catch((err: unknown) => {
+        setSavedContent(source.content);
+
+        if (canRecover) {
+          setContent(draft.content!);
+          lastDraftContent.current = draft.content!;
+          setDraftStatus("saved");
+        } else {
+          setContent(source.content);
+          lastDraftContent.current = source.content;
+
+          if (draft.content !== null) {
+            setDraftConflict(true);
+            autosaveBlocked.current = true;
+            setError(
+              "An older draft exists. It was not applied because the saved version changed.",
+            );
+          }
+        }
+
+        setDraftReady(true);
+      } catch (err) {
         if (active) {
           setError(
-            err instanceof Error ? err.message : "Unable to load resume.",
+            err instanceof Error ? err.message : "Unable to open resume.",
           );
         }
-      })
-      .finally(() => {
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    }
+
+    void initialize();
 
     return () => {
       active = false;
@@ -64,27 +113,126 @@ export default function LatexEditor({ resumeId }: { resumeId: string }) {
     };
   }, [dirty]);
 
-  async function handleSave() {
-    if (!dirty || saving || !content.trim()) return;
+  useEffect(() => {
+    currentContent.current = content;
+  }, [content]);
 
-    setSaving(true);
-    setError("");
-    setMessage("");
-
-    const snapshot = content;
-
-    try {
-      const nextVersion = await saveResumeSource(resumeId, snapshot, version);
-
-      setVersion(nextVersion);
-      setSavedContent(snapshot);
-      setMessage(`Version ${nextVersion} saved successfully.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed.");
-    } finally {
-      setSaving(false);
+  useEffect(() => {
+    if (
+      !draftReady ||
+      saving ||
+      autosaveBlocked.current ||
+      content === savedContent ||
+      content === lastDraftContent.current
+    ) {
+      return;
     }
+
+    const timer = window.setTimeout(() => {
+      async function runAutosave() {
+        if (autosaveRunning.current) return;
+
+        autosaveRunning.current = true;
+
+        try {
+          while (
+            !autosaveBlocked.current &&
+            currentContent.current !== lastDraftContent.current
+          ) {
+            const snapshot = currentContent.current;
+
+            setDraftStatus("saving");
+
+            const revision = await saveResumeDraft(
+              resumeId,
+              snapshot,
+              draftBaseVersion.current,
+              draftRevision.current,
+            );
+
+            draftRevision.current = revision;
+            lastDraftContent.current = snapshot;
+          }
+
+          if (!autosaveBlocked.current) {
+            setDraftStatus("saved");
+          }
+        } catch (err) {
+          autosaveBlocked.current = true;
+          setDraftStatus("error");
+          setError(
+            err instanceof Error ? err.message : "Draft autosave failed.",
+          );
+        } finally {
+          autosaveRunning.current = false;
+        }
+      }
+
+      void runAutosave();
+    }, 1200);
+
+    return () => window.clearTimeout(timer);
+  }, [content, savedContent, draftReady, saving, resumeId]);
+
+  
+async function handleSave() {
+  if (
+    !dirty ||
+    saving ||
+    !content.trim() ||
+    autosaveRunning.current ||
+    draftStatus === "saving" ||
+    draftStatus === "error" ||
+    draftConflict
+  ) {
+    return;
   }
+
+  setSaving(true);
+  setError("");
+  setMessage("");
+
+  const snapshot = content;
+
+  try {
+    // 1. Create a permanent resume version.
+    const nextVersion = await saveResumeSource(
+      resumeId,
+      snapshot,
+      version
+    );
+
+    // 2. Update the editor to reflect the saved version.
+    setVersion(nextVersion);
+    setSavedContent(snapshot);
+    setMessage(`Version ${nextVersion} saved successfully.`);
+
+    // 3. Update autosave tracking.
+    draftBaseVersion.current = nextVersion;
+    lastDraftContent.current = snapshot;
+    setDraftStatus("idle");
+
+    // 4. Discard the temporary draft.
+    try {
+      await discardResumeDraft(resumeId);
+
+      // Refresh revision counter for future autosaves.
+      const current = await loadResumeDraft(resumeId);
+      draftRevision.current = current.revision;
+    } catch {
+      setError(
+        "Version saved, but draft cleanup could not be confirmed."
+      );
+    }
+  } catch (err) {
+    setError(
+      err instanceof Error ? err.message : "Save failed."
+    );
+  } finally {
+    setSaving(false);
+  }
+}
+
 
   if (loading) {
     return <p role="status">Loading LaTeX source...</p>;
@@ -112,6 +260,21 @@ export default function LatexEditor({ resumeId }: { resumeId: string }) {
     setVersion(nextVersion);
     setMessage(`Restored as version ${nextVersion}.`);
     setError("");
+
+    draftBaseVersion.current = nextVersion;
+    lastDraftContent.current = restoredContent;
+    setDraftStatus("idle");
+
+    try {
+      await discardResumeDraft(resumeId);
+      const current = await loadResumeDraft(resumeId);
+      draftRevision.current = current.revision;
+    } catch {
+      setError(
+        "Version saved, but draft cleanup could not be confirmed."
+      );
+    }
+
   }
 
   return (
@@ -130,12 +293,29 @@ export default function LatexEditor({ resumeId }: { resumeId: string }) {
           <p className="mt-1 text-sm text-stone-500">
             Version {version} · {dirty ? "Unsaved changes" : "Saved"}
           </p>
+
+          <p role="status" className="mt-1 text-xs text-stone-500">
+            {draftStatus === "saving" && "Saving draft..."}
+            {draftStatus === "saved" && "Draft saved automatically"}
+            {draftStatus === "error" && "Draft autosave failed"}
+            {draftStatus === "idle" && "Draft autosave enabled"}
+          </p>
+
         </div>
 
         <button
           type="button"
           onClick={() => void handleSave()}
-          disabled={!dirty || saving || !content.trim()}
+          disabled={
+            !dirty ||
+            saving ||
+            !draftReady ||
+            draftStatus === "saving" ||
+            draftStatus === "error" ||
+            draftConflict ||
+            !content.trim()
+          }
+
           className="rounded-lg bg-stone-900 px-5 py-2.5 text-sm font-medium text-white disabled:opacity-40"
         >
           {saving ? "Saving..." : "Save new version"}

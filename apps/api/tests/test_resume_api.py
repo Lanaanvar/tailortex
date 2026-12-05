@@ -742,3 +742,131 @@ def test_unknown_version_returns_404(upload_client):
 
     assert response.status_code == 404
 
+def test_draft_does_not_create_permanent_version(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={"file": (
+            "resume.tex",
+            b"\\documentclass{article}",
+            "application/x-tex",
+        )},
+    )
+    assert upload.status_code == 201
+    resume_id = upload.json()["id"]
+
+    response = client.put(
+        f"/api/resumes/{resume_id}/draft",
+        headers=ORIGIN,
+        json={
+            "content": "Unfinished changes",
+            "base_version": 1,
+            "expected_revision": 0,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+
+    with factory() as db:
+        versions = db.scalars(
+            select(ResumeVersion).where(
+                ResumeVersion.resume_id == resume_id
+            )
+        ).all()
+
+        assert len(versions) == 1
+
+
+def test_draft_revision_conflict(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={"file": (
+            "resume.tex",
+            b"Original",
+            "application/x-tex",
+        )},
+    )
+    assert upload.status_code == 201
+    resume_id = upload.json()["id"]
+
+    first = client.put(
+        f"/api/resumes/{resume_id}/draft",
+        headers=ORIGIN,
+        json={
+            "content": "First draft",
+            "base_version": 1,
+            "expected_revision": 0,
+        },
+    )
+    assert first.status_code == 200
+
+    stale = client.put(
+        f"/api/resumes/{resume_id}/draft",
+        headers=ORIGIN,
+        json={
+            "content": "Stale draft",
+            "base_version": 1,
+            "expected_revision": 0,
+        },
+    )
+
+    assert stale.status_code == 409
+
+
+def test_draft_can_be_retrieved_and_discarded(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={"file": (
+            "resume.tex",
+            b"Original",
+            "application/x-tex",
+        )},
+    )
+    assert upload.status_code == 201
+    resume_id = upload.json()["id"]
+
+    saved = client.put(
+        f"/api/resumes/{resume_id}/draft",
+        headers=ORIGIN,
+        json={
+            "content": "Recoverable draft",
+            "base_version": 1,
+            "expected_revision": 0,
+        },
+    )
+    assert saved.status_code == 200
+
+    mock_r2.get_object.return_value = {
+        "Body": BytesIO(b"Recoverable draft")
+    }
+
+    loaded = client.get(
+        f"/api/resumes/{resume_id}/draft"
+    )
+
+    assert loaded.status_code == 200
+    assert loaded.json()["content"] == "Recoverable draft"
+
+    deleted = client.delete(
+        f"/api/resumes/{resume_id}/draft",
+        headers=ORIGIN,
+    )
+    assert deleted.status_code == 204
+
+    after = client.get(
+        f"/api/resumes/{resume_id}/draft"
+    )
+
+    assert after.status_code == 200
+    assert after.json()["content"] is None
+    assert after.json()["revision"] == 2
+

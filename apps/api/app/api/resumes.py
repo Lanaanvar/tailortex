@@ -54,6 +54,7 @@ class ResumeSummary(BaseModel):
     created_at: datetime
     deletion_pending: bool
 
+
 class ResumeSource(BaseModel):
     resume_id: str
     name: str
@@ -70,14 +71,57 @@ class SavedVersion(BaseModel):
     version_number: int
     message: str
 
+
 class ResumeVersionSummary(BaseModel):
     version_number: int
     created_at: datetime
+
 
 class ResumeVersionHistory(BaseModel):
     resume_id: str
     versions: list[ResumeVersionSummary]
 
+
+class SaveDraftRequest(BaseModel):
+    content: str = Field(min_length=1)
+    base_version: int = Field(ge=1)
+    expected_revision: int = Field(ge=0)
+
+class DraftResponse(BaseModel):
+    content: str | None
+    base_version: int | None
+    revision: int
+
+class DraftRevisionResponse(BaseModel):
+    revision: int
+
+
+def get_editable_resume(
+    db: Session,
+    resume_id: str,
+    user_id: str,
+    lock: bool = False,
+):
+    query = select(Resume).where(
+        Resume.id == resume_id,
+        Resume.user_id == user_id,
+        Resume.deletion_pending.is_(False),
+    )
+
+    if lock:
+        query = query.with_for_update()
+
+    resume = db.scalar(query)
+
+    if resume is None:
+        raise HTTPException(404, "Resume not found.")
+
+    if resume.source_format != "tex":
+        raise HTTPException(
+            400, "Drafts require a .tex resume."
+        )
+
+    return resume
 
 @router.post("", status_code=201)
 async def create_resume(
@@ -201,7 +245,6 @@ def list_resumes(
             source_format=resume.source_format,
             created_at=resume.created_at,
             deletion_pending=resume.deletion_pending,
-
         )
         for resume in records
     ]
@@ -227,7 +270,7 @@ def download_resume(
             status_code=404,
             detail="Resume not found.",
         )
-        
+
     if resume.deletion_pending:
         raise HTTPException(
             status_code=409,
@@ -396,7 +439,6 @@ def delete_resume(
         db.delete(resume)
         db.commit()
 
-
     except SQLAlchemyError:
         db.rollback()
         logger.exception("Resume database cleanup failed")
@@ -407,6 +449,8 @@ def delete_resume(
                 "cleanup failed. Retry deletion."
             ),
         )
+
+
 @router.get("/{resume_id}/source", response_model=ResumeSource)
 def get_resume_source(
     resume_id: str,
@@ -415,7 +459,7 @@ def get_resume_source(
     settings=Depends(get_settings),
     version: int | None = Query(default=None, ge=1),
 ):
-    
+
     resume = db.scalar(
         select(Resume).where(
             Resume.id == resume_id,
@@ -428,31 +472,21 @@ def get_resume_source(
         raise HTTPException(404, "Resume not found.")
 
     if resume.source_format != "tex":
-        raise HTTPException(
-            400, "ZIP project editing is not available yet."
-        )
+        raise HTTPException(400, "ZIP project editing is not available yet.")
 
-    
-    version_query = select(ResumeVersion).where(
-        ResumeVersion.resume_id == resume.id
-    )
+    version_query = select(ResumeVersion).where(ResumeVersion.resume_id == resume.id)
 
     if version is not None:
-        version_query = version_query.where(
-            ResumeVersion.version_number == version
-        )
+        version_query = version_query.where(ResumeVersion.version_number == version)
     else:
-        version_query = (
-            version_query
-            .order_by(ResumeVersion.version_number.desc())
-            .limit(1)
-        )
+        version_query = version_query.order_by(
+            ResumeVersion.version_number.desc()
+        ).limit(1)
 
     selected_version = db.scalar(version_query)
 
     if selected_version is None:
         raise HTTPException(404, "Resume version not found.")
-
 
     try:
         client = create_r2_client(settings)
@@ -484,6 +518,8 @@ def get_resume_source(
         version_number=selected_version.version_number,
         content=content,
     )
+
+
 @router.post(
     "/{resume_id}/versions",
     response_model=SavedVersion,
@@ -499,10 +535,7 @@ def save_resume_version(
 ):
     raw = payload.content.encode("utf-8")
 
-    if (
-        len(raw) > MAX_UPLOAD_BYTES
-        or "\x00" in payload.content
-    ):
+    if len(raw) > MAX_UPLOAD_BYTES or "\x00" in payload.content:
         raise HTTPException(413, "Invalid or oversized LaTeX source.")
 
     # PostgreSQL locks this resume until commit/rollback.
@@ -520,9 +553,7 @@ def save_resume_version(
         raise HTTPException(404, "Resume not found.")
 
     if resume.source_format != "tex":
-        raise HTTPException(
-            400, "ZIP project editing is not available yet."
-        )
+        raise HTTPException(400, "ZIP project editing is not available yet.")
 
     latest = db.scalar(
         select(ResumeVersion)
@@ -543,9 +574,7 @@ def save_resume_version(
     next_version = latest.version_number + 1
     version_id = str(uuid4())
 
-    key = make_storage_key(
-        user.id, resume.id, version_id, "tex"
-    )
+    key = make_storage_key(user.id, resume.id, version_id, "tex")
 
     try:
         client = create_r2_client(settings)
@@ -590,6 +619,8 @@ def save_resume_version(
         version_number=next_version,
         message="New resume version saved.",
     )
+
+
 @router.get(
     "/{resume_id}/versions",
     response_model=ResumeVersionHistory,
@@ -629,3 +660,184 @@ def list_resume_versions(
             for v in versions
         ],
     )
+
+@router.get(
+    "/{resume_id}/draft",
+    response_model=DraftResponse,
+)
+def get_resume_draft(
+    resume_id: str,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+    settings=Depends(get_settings),
+):
+    resume = get_editable_resume(db, resume_id, user.id)
+
+    
+    if not resume.draft_storage_key:
+        return DraftResponse(
+            content=None,
+            base_version=None,
+            revision=resume.draft_revision,
+        )
+
+
+    try:
+        client = create_r2_client(settings)
+        result = client.get_object(
+            Bucket=settings.r2_bucket_name,
+            Key=resume.draft_storage_key,
+        )
+
+        body = result["Body"]
+        try:
+            raw = body.read(MAX_UPLOAD_BYTES + 1)
+        finally:
+            body.close()
+
+        if len(raw) > MAX_UPLOAD_BYTES:
+            raise ValueError("Draft exceeds size limit.")
+
+        content = raw.decode("utf-8")
+
+    except Exception:
+        logger.exception("Unable to retrieve resume draft")
+        raise HTTPException(503, "Unable to retrieve draft.")
+
+    return DraftResponse(
+        content=content,
+        base_version=resume.draft_base_version,
+        revision=resume.draft_revision,
+    )
+
+
+@router.put(
+    "/{resume_id}/draft",
+    response_model=DraftRevisionResponse,
+)
+def save_resume_draft(
+    resume_id: str,
+    payload: SaveDraftRequest,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+    settings=Depends(get_settings),
+    _: None = Depends(trusted_origin),
+):
+    raw = payload.content.encode("utf-8")
+
+    if len(raw) > MAX_UPLOAD_BYTES or "\x00" in payload.content:
+        raise HTTPException(413, "Invalid or oversized draft.")
+
+    resume = get_editable_resume(
+        db, resume_id, user.id, lock=True
+    )
+
+    latest = db.scalar(
+        select(ResumeVersion)
+        .where(ResumeVersion.resume_id == resume.id)
+        .order_by(ResumeVersion.version_number.desc())
+        .limit(1)
+    )
+
+    if latest is None:
+        raise HTTPException(404, "Resume version not found.")
+
+    if latest.version_number != payload.base_version:
+        raise HTTPException(
+            409, "Saved version changed. Reload before autosaving."
+        )
+
+    if resume.draft_revision != payload.expected_revision:
+        raise HTTPException(
+            409, "A newer draft already exists."
+        )
+
+    old_key = resume.draft_storage_key
+    new_key = make_storage_key(
+        user.id, resume.id, str(uuid4()), "tex"
+    )
+
+    client = create_r2_client(settings)
+
+    try:
+        upload_bytes(
+            client,
+            settings.r2_bucket_name,
+            new_key,
+            raw,
+            "tex",
+        )
+    except Exception:
+        db.rollback()
+        logger.exception("Unable to upload resume draft")
+        raise HTTPException(503, "Unable to save draft.")
+
+    try:
+        resume.draft_storage_key = new_key
+        resume.draft_base_version = payload.base_version
+        resume.draft_revision += 1
+        db.commit()
+
+        next_revision = resume.draft_revision
+
+    except SQLAlchemyError:
+        db.rollback()
+
+        try:
+            client.delete_object(
+                Bucket=settings.r2_bucket_name,
+                Key=new_key,
+            )
+        except Exception:
+            logger.exception("Unable to remove orphaned draft")
+
+        logger.exception("Unable to commit draft metadata")
+        raise HTTPException(500, "Unable to save draft.")
+
+    if old_key:
+        try:
+            client.delete_object(
+                Bucket=settings.r2_bucket_name,
+                Key=old_key,
+            )
+        except Exception:
+            logger.exception("Unable to remove superseded draft")
+
+    return DraftRevisionResponse(revision=next_revision)
+
+
+@router.delete(
+    "/{resume_id}/draft",
+    status_code=204,
+)
+def discard_resume_draft(
+    resume_id: str,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+    settings=Depends(get_settings),
+    _: None = Depends(trusted_origin),
+):
+    resume = get_editable_resume(
+        db, resume_id, user.id, lock=True
+    )
+
+    old_key = resume.draft_storage_key
+
+    resume.draft_storage_key = None
+    resume.draft_base_version = None
+    resume.draft_revision += 1
+
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(500, "Unable to discard draft.")
+
+    if old_key:
+        try:
+            create_r2_client(settings).delete_object(
+                Bucket=settings.r2_bucket_name,
+                Key=old_key,
+            )
+        except Exception:
+            logger.exception("Unable to clean up discarded draft")

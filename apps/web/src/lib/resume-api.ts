@@ -197,3 +197,72 @@ export async function listResumeVersions(
 
   return result.versions;
 }
+
+export type ResumeDraft = {
+  content: string | null;
+  base_version: number | null;
+  revision: number;
+};
+
+export async function loadResumeDraft(
+  resumeId: string
+): Promise<ResumeDraft> {
+  const response = await fetch(
+    `${API_URL}/api/resumes/${encodeURIComponent(resumeId)}/draft`,
+    { credentials: "include", cache: "no-store" }
+  );
+
+  if (!response.ok) {
+    throw new Error("Unable to check for a saved draft.");
+  }
+
+  return response.json() as Promise<ResumeDraft>;
+}
+
+export async function saveResumeDraft(
+  resumeId: string,
+  content: string,
+  baseVersion: number,
+  expectedRevision: number
+): Promise<number> {
+  const response = await fetch(
+    `${API_URL}/api/resumes/${encodeURIComponent(resumeId)}/draft`,
+    {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content,
+        base_version: baseVersion,
+        expected_revision: expectedRevision,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      response.status === 409
+        ? "Draft conflict. Reload before continuing."
+        : "Draft autosave failed."
+    );
+  }
+
+  const result: { revision: number } = await response.json();
+  return result.revision;
+}
+
+export async function discardResumeDraft(
+  resumeId: string
+): Promise<void> {
+  const response = await fetch(
+    `${API_URL}/api/resumes/${encodeURIComponent(resumeId)}/draft`,
+    {
+      method: "DELETE",
+      credentials: "include",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error("Unable to discard the draft.");
+  }
+}
