@@ -9,6 +9,7 @@ import { Download } from "lucide-react";
 import { downloadResume } from "@/lib/resume-api";
 import { Trash2 } from "lucide-react";
 import { deleteResume } from "@/lib/resume-api";
+import Link from "next/link";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -250,6 +251,17 @@ export default function ResumeLibrary() {
                       ? "Retry deletion"
                       : "Delete"}
                 </button>
+
+                {resume.source_format === "tex" &&
+                  !resume.deletion_pending && (
+                    <Link
+                      href={`/resumes/${encodeURIComponent(resume.id)}/edit`}
+                      className="inline-flex items-center rounded-lg border border-stone-200 px-3 py-2 text-sm font-medium hover:bg-stone-50"
+                    >
+                      Edit
+                    </Link>
+                  )}
+
               </article>
             ))}
           </div>

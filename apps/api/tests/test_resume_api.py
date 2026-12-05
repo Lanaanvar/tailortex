@@ -560,3 +560,109 @@ def test_r2_upload_failure_does_not_save_metadata(
     with factory() as db:
         assert db.scalar(select(Resume)) is None
         assert db.scalar(select(ResumeVersion)) is None
+
+def test_load_tex_source(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    original = b"\\documentclass{article}\nOriginal source"
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={"file": ("resume.tex", original, "application/x-tex")},
+    )
+    assert upload.status_code == 201
+
+    mock_r2.get_object.return_value = {"Body": BytesIO(original)}
+
+    response = client.get(
+        f"/api/resumes/{upload.json()['id']}/source"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["content"] == original.decode("utf-8")
+    assert response.json()["version_number"] == 1
+
+
+def test_save_creates_new_version(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "resume.tex",
+                b"\\documentclass{article}",
+                "application/x-tex",
+            )
+        },
+    )
+    assert upload.status_code == 201
+    resume_id = upload.json()["id"]
+
+    updated = "\\documentclass{article}\nUpdated text"
+
+    response = client.post(
+        f"/api/resumes/{resume_id}/versions",
+        headers=ORIGIN,
+        json={"content": updated, "base_version": 1},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["version_number"] == 2
+
+    with factory() as db:
+        versions = db.scalars(
+            select(ResumeVersion)
+            .where(ResumeVersion.resume_id == resume_id)
+            .order_by(ResumeVersion.version_number)
+        ).all()
+
+        assert [v.version_number for v in versions] == [1, 2]
+        assert versions[0].storage_key != versions[1].storage_key
+
+    assert mock_upload.call_args.args[3] == updated.encode("utf-8")
+
+
+def test_stale_version_save_is_rejected(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={
+            "file": (
+                "resume.tex",
+                b"\\documentclass{article}",
+                "application/x-tex",
+            )
+        },
+    )
+    assert upload.status_code == 201
+    resume_id = upload.json()["id"]
+
+    first = client.post(
+        f"/api/resumes/{resume_id}/versions",
+        headers=ORIGIN,
+        json={"content": "Version two", "base_version": 1},
+    )
+    assert first.status_code == 201
+
+    stale = client.post(
+        f"/api/resumes/{resume_id}/versions",
+        headers=ORIGIN,
+        json={"content": "Outdated edit", "base_version": 1},
+    )
+
+    assert stale.status_code == 409
+
+    with factory() as db:
+        versions = db.scalars(
+            select(ResumeVersion).where(
+                ResumeVersion.resume_id == resume_id
+            )
+        ).all()
+
+        assert len(versions) == 2
+

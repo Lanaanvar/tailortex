@@ -1,6 +1,8 @@
 from pathlib import Path
 from uuid import uuid4
 
+from pydantic import Field
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -51,6 +53,23 @@ class ResumeSummary(BaseModel):
     source_format: str
     created_at: datetime
     deletion_pending: bool
+
+class ResumeSource(BaseModel):
+    resume_id: str
+    name: str
+    version_number: int
+    content: str
+
+
+class SaveVersionRequest(BaseModel):
+    content: str = Field(min_length=1)
+    base_version: int = Field(ge=1)
+
+
+class SavedVersion(BaseModel):
+    version_number: int
+    message: str
+
 
 
 
@@ -382,3 +401,173 @@ def delete_resume(
                 "cleanup failed. Retry deletion."
             ),
         )
+@router.get("/{resume_id}/source", response_model=ResumeSource)
+def get_resume_source(
+    resume_id: str,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+    settings=Depends(get_settings),
+):
+    resume = db.scalar(
+        select(Resume).where(
+            Resume.id == resume_id,
+            Resume.user_id == user.id,
+            Resume.deletion_pending.is_(False),
+        )
+    )
+
+    if resume is None:
+        raise HTTPException(404, "Resume not found.")
+
+    if resume.source_format != "tex":
+        raise HTTPException(
+            400, "ZIP project editing is not available yet."
+        )
+
+    version = db.scalar(
+        select(ResumeVersion)
+        .where(ResumeVersion.resume_id == resume.id)
+        .order_by(ResumeVersion.version_number.desc())
+        .limit(1)
+    )
+
+    if version is None:
+        raise HTTPException(404, "Resume version not found.")
+
+    try:
+        client = create_r2_client(settings)
+        result = client.get_object(
+            Bucket=settings.r2_bucket_name,
+            Key=version.storage_key,
+        )
+
+        body = result["Body"]
+        try:
+            raw = body.read(MAX_UPLOAD_BYTES + 1)
+        finally:
+            body.close()
+
+        if len(raw) > MAX_UPLOAD_BYTES:
+            raise ValueError("Stored file exceeds size limit.")
+
+        content = raw.decode("utf-8")
+
+    except UnicodeError:
+        raise HTTPException(422, "Stored LaTeX is not valid UTF-8.")
+    except Exception:
+        logger.exception("Unable to load LaTeX source")
+        raise HTTPException(503, "Unable to load resume source.")
+
+    return ResumeSource(
+        resume_id=resume.id,
+        name=resume.name,
+        version_number=version.version_number,
+        content=content,
+    )
+@router.post(
+    "/{resume_id}/versions",
+    response_model=SavedVersion,
+    status_code=201,
+)
+def save_resume_version(
+    resume_id: str,
+    payload: SaveVersionRequest,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+    settings=Depends(get_settings),
+    _: None = Depends(trusted_origin),
+):
+    raw = payload.content.encode("utf-8")
+
+    if (
+        len(raw) > MAX_UPLOAD_BYTES
+        or "\x00" in payload.content
+    ):
+        raise HTTPException(413, "Invalid or oversized LaTeX source.")
+
+    # PostgreSQL locks this resume until commit/rollback.
+    resume = db.scalar(
+        select(Resume)
+        .where(
+            Resume.id == resume_id,
+            Resume.user_id == user.id,
+            Resume.deletion_pending.is_(False),
+        )
+        .with_for_update()
+    )
+
+    if resume is None:
+        raise HTTPException(404, "Resume not found.")
+
+    if resume.source_format != "tex":
+        raise HTTPException(
+            400, "ZIP project editing is not available yet."
+        )
+
+    latest = db.scalar(
+        select(ResumeVersion)
+        .where(ResumeVersion.resume_id == resume.id)
+        .order_by(ResumeVersion.version_number.desc())
+        .limit(1)
+    )
+
+    if latest is None:
+        raise HTTPException(404, "Resume version not found.")
+
+    if latest.version_number != payload.base_version:
+        raise HTTPException(
+            409,
+            "This resume has changed. Reload before saving.",
+        )
+
+    next_version = latest.version_number + 1
+    version_id = str(uuid4())
+
+    key = make_storage_key(
+        user.id, resume.id, version_id, "tex"
+    )
+
+    try:
+        client = create_r2_client(settings)
+        upload_bytes(
+            client,
+            settings.r2_bucket_name,
+            key,
+            raw,
+            "tex",
+        )
+    except Exception:
+        db.rollback()
+        logger.exception("Unable to store edited LaTeX")
+        raise HTTPException(503, "Unable to store new version.")
+
+    try:
+        db.add(
+            ResumeVersion(
+                id=version_id,
+                resume_id=resume.id,
+                version_number=next_version,
+                storage_key=key,
+            )
+        )
+        db.commit()
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Unable to save resume version metadata")
+
+        try:
+            client.delete_object(
+                Bucket=settings.r2_bucket_name,
+                Key=key,
+            )
+        except Exception:
+            logger.exception("Failed to clean up an orphaned version")
+
+        raise HTTPException(500, "Unable to save new version.")
+
+    return SavedVersion(
+        version_number=next_version,
+        message="New resume version saved.",
+    )
+

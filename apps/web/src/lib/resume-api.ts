@@ -106,3 +106,62 @@ export async function deleteResume(resumeId: string): Promise<void> {
     throw new Error(message);
   }
 }
+
+export type ResumeSource = {
+  resume_id: string;
+  name: string;
+  version_number: number;
+  content: string;
+};
+
+export async function loadResumeSource(
+  resumeId: string
+): Promise<ResumeSource> {
+  const response = await fetch(
+    `${API_URL}/api/resumes/${encodeURIComponent(resumeId)}/source`,
+    {
+      credentials: "include",
+      cache: "no-store",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error("Unable to load LaTeX source.");
+  }
+
+  return (await response.json()) as ResumeSource;
+}
+
+export async function saveResumeSource(
+  resumeId: string,
+  content: string,
+  baseVersion: number
+): Promise<number> {
+  const response = await fetch(
+    `${API_URL}/api/resumes/${encodeURIComponent(resumeId)}/versions`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content,
+        base_version: baseVersion,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    if (response.status === 409) {
+      throw new Error(
+        "Another version was saved. Reload before editing further."
+      );
+    }
+
+    throw new Error("Unable to save the resume version.");
+  }
+
+  const result: { version_number: number } =
+    await response.json();
+
+  return result.version_number;
+}
