@@ -22,7 +22,7 @@ from app.services.storage import (
     make_storage_key,
     upload_bytes,
 )
-from fastapi import Response
+from fastapi import Response, Query
 
 from app.services.upload_validation import (
     MAX_UPLOAD_BYTES,
@@ -70,7 +70,13 @@ class SavedVersion(BaseModel):
     version_number: int
     message: str
 
+class ResumeVersionSummary(BaseModel):
+    version_number: int
+    created_at: datetime
 
+class ResumeVersionHistory(BaseModel):
+    resume_id: str
+    versions: list[ResumeVersionSummary]
 
 
 @router.post("", status_code=201)
@@ -407,7 +413,9 @@ def get_resume_source(
     user: CurrentUser,
     db: Session = Depends(get_db),
     settings=Depends(get_settings),
+    version: int | None = Query(default=None, ge=1),
 ):
+    
     resume = db.scalar(
         select(Resume).where(
             Resume.id == resume_id,
@@ -424,21 +432,33 @@ def get_resume_source(
             400, "ZIP project editing is not available yet."
         )
 
-    version = db.scalar(
-        select(ResumeVersion)
-        .where(ResumeVersion.resume_id == resume.id)
-        .order_by(ResumeVersion.version_number.desc())
-        .limit(1)
+    
+    version_query = select(ResumeVersion).where(
+        ResumeVersion.resume_id == resume.id
     )
 
-    if version is None:
+    if version is not None:
+        version_query = version_query.where(
+            ResumeVersion.version_number == version
+        )
+    else:
+        version_query = (
+            version_query
+            .order_by(ResumeVersion.version_number.desc())
+            .limit(1)
+        )
+
+    selected_version = db.scalar(version_query)
+
+    if selected_version is None:
         raise HTTPException(404, "Resume version not found.")
+
 
     try:
         client = create_r2_client(settings)
         result = client.get_object(
             Bucket=settings.r2_bucket_name,
-            Key=version.storage_key,
+            Key=selected_version.storage_key,
         )
 
         body = result["Body"]
@@ -461,7 +481,7 @@ def get_resume_source(
     return ResumeSource(
         resume_id=resume.id,
         name=resume.name,
-        version_number=version.version_number,
+        version_number=selected_version.version_number,
         content=content,
     )
 @router.post(
@@ -570,4 +590,42 @@ def save_resume_version(
         version_number=next_version,
         message="New resume version saved.",
     )
+@router.get(
+    "/{resume_id}/versions",
+    response_model=ResumeVersionHistory,
+)
+def list_resume_versions(
+    resume_id: str,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+):
+    resume = db.scalar(
+        select(Resume).where(
+            Resume.id == resume_id,
+            Resume.user_id == user.id,
+            Resume.deletion_pending.is_(False),
+        )
+    )
 
+    if resume is None:
+        raise HTTPException(404, "Resume not found.")
+
+    if resume.source_format != "tex":
+        raise HTTPException(400, "ZIP history is not supported yet.")
+
+    versions = db.scalars(
+        select(ResumeVersion)
+        .where(ResumeVersion.resume_id == resume.id)
+        .order_by(ResumeVersion.version_number.desc())
+    ).all()
+
+    return ResumeVersionHistory(
+        resume_id=resume.id,
+        versions=[
+            ResumeVersionSummary(
+                version_number=v.version_number,
+                created_at=v.created_at,
+            )
+            for v in versions
+        ],
+    )

@@ -666,3 +666,79 @@ def test_stale_version_save_is_rejected(upload_client):
 
         assert len(versions) == 2
 
+def test_version_history_lists_saved_versions(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={"file": (
+            "resume.tex",
+            b"\\documentclass{article}",
+            "application/x-tex",
+        )},
+    )
+    resume_id = upload.json()["id"]
+
+    saved = client.post(
+        f"/api/resumes/{resume_id}/versions",
+        headers=ORIGIN,
+        json={"content": "Second version", "base_version": 1},
+    )
+    assert saved.status_code == 201
+
+    response = client.get(f"/api/resumes/{resume_id}/versions")
+
+    assert response.status_code == 200
+    assert [
+        v["version_number"] for v in response.json()["versions"]
+    ] == [2, 1]
+
+
+def test_read_specific_version(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={"file": (
+            "resume.tex",
+            b"Original",
+            "application/x-tex",
+        )},
+    )
+    resume_id = upload.json()["id"]
+
+    mock_r2.get_object.return_value = {
+        "Body": BytesIO(b"Original"),
+    }
+
+    response = client.get(
+        f"/api/resumes/{resume_id}/source?version=1"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["version_number"] == 1
+    assert response.json()["content"] == "Original"
+
+
+def test_unknown_version_returns_404(upload_client):
+    client, factory, mock_r2, mock_upload = upload_client
+
+    upload = client.post(
+        "/api/resumes",
+        headers=ORIGIN,
+        files={"file": (
+            "resume.tex",
+            b"Original",
+            "application/x-tex",
+        )},
+    )
+    resume_id = upload.json()["id"]
+
+    response = client.get(
+        f"/api/resumes/{resume_id}/source?version=999"
+    )
+
+    assert response.status_code == 404
+

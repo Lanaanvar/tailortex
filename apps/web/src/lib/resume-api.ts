@@ -114,11 +114,16 @@ export type ResumeSource = {
   content: string;
 };
 
+
 export async function loadResumeSource(
-  resumeId: string
+  resumeId: string,
+  version?: number
 ): Promise<ResumeSource> {
+  const suffix =
+    version === undefined ? "" : `?version=${version}`;
+
   const response = await fetch(
-    `${API_URL}/api/resumes/${encodeURIComponent(resumeId)}/source`,
+    `${API_URL}/api/resumes/${encodeURIComponent(resumeId)}/source${suffix}`,
     {
       credentials: "include",
       cache: "no-store",
@@ -164,4 +169,31 @@ export async function saveResumeSource(
     await response.json();
 
   return result.version_number;
+}
+
+export type ResumeVersionRecord = {
+  version_number: number;
+  created_at: string;
+};
+
+export async function listResumeVersions(
+  resumeId: string
+): Promise<ResumeVersionRecord[]> {
+  const response = await fetch(
+    `${API_URL}/api/resumes/${encodeURIComponent(resumeId)}/versions`,
+    {
+      credentials: "include",
+      cache: "no-store",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error("Unable to load version history.");
+  }
+
+  const result: {
+    versions: ResumeVersionRecord[];
+  } = await response.json();
+
+  return result.versions;
 }
