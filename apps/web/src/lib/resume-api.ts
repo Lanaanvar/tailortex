@@ -266,3 +266,84 @@ export async function discardResumeDraft(
     throw new Error("Unable to discard the draft.");
   }
 }
+
+export type TailorChange = {
+  old_text: string;
+  new_text: string;
+  reason: string;
+};
+
+export type TailorResult = {
+  base_version: number;
+  changes: TailorChange[];
+};
+
+export type TailorResumeOption = {
+  id: string;
+  name: string;
+  source_format: string;
+  deletion_pending: boolean;
+};
+
+export async function listTailorResumes():
+  Promise<TailorResumeOption[]> {
+  const response = await fetch(`${API_URL}/api/resumes`, {
+    credentials: "include",
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw new Error("Unable to load saved resumes.");
+  }
+
+  const data: unknown = await response.json();
+
+  // Accommodate list and paginated-list API shapes.
+  if (Array.isArray(data)) {
+    return data as TailorResumeOption[];
+  }
+
+  if (
+    data !== null &&
+    typeof data === "object" &&
+    "resumes" in data &&
+    Array.isArray(data.resumes)
+  ) {
+    return data.resumes as TailorResumeOption[];
+  }
+
+  throw new Error("Unexpected resume list response.");
+}
+
+export async function generateTailorSuggestions(
+  resumeId: string,
+  jobDescription: string,
+  baseVersion: number,
+  intensity: string
+): Promise<TailorResult> {
+  const response = await fetch(
+    `${API_URL}/api/resumes/${encodeURIComponent(resumeId)}/tailor`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        job_description: jobDescription,
+        base_version: baseVersion,
+        intensity,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    const detail =
+      data && typeof data.detail === "string"
+        ? data.detail
+        : "Unable to generate tailoring suggestions.";
+
+    throw new Error(detail);
+  }
+
+  return response.json() as Promise<TailorResult>;
+}
