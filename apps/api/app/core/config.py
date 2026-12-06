@@ -11,7 +11,9 @@ class Settings(BaseSettings):
 
     google_client_id: str | None = None
     authorized_google_email: str | None = None
-
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_fallback_model: str = "gemini-3.6-flash"
 
     r2_endpoint_url: str | None = None
     r2_access_key_id: str | None = None
