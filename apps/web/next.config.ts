@@ -12,6 +12,14 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  async rewrites() {
+    return [
+      {
+        source: "/backend/api/:path*",
+        destination: "https://tailortex-api-7bd6wg5vsq-el.a.run.app/api/:path*",
+      },
+    ];
+  },
 };
 
 export default nextConfig;
